@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { Suspense, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -30,7 +31,7 @@ type NavigationItem = {
   section?: string;
 };
 
-export default function DashboardLayout({
+function DashboardLayoutContent({
   children,
 }: {
   children: React.ReactNode;
@@ -54,6 +55,7 @@ export default function DashboardLayout({
     files: any[];
     conversations: any[];
   }>({ employees: [], bots: [], files: [], conversations: [] });
+
   const [isSearching, setIsSearching] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
 
@@ -104,6 +106,7 @@ export default function DashboardLayout({
       ) {
         setShowNotifications(false);
       }
+
       if (
         searchRef.current &&
         !searchRef.current.contains(event.target as Node)
@@ -116,12 +119,17 @@ export default function DashboardLayout({
         });
       }
     }
+
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
   }, []);
 
   useEffect(() => {
     const term = globalSearch.trim();
+
     if (!term || !user) {
       setSearchResults({
         employees: [],
@@ -134,52 +142,70 @@ export default function DashboardLayout({
 
     const timer = setTimeout(async () => {
       setIsSearching(true);
-      const supabase = createClient();
-      const isAdmin = user.role === "ADMIN";
 
-      let botQuery = supabase
-        .from("bots")
-        .select("id, name")
-        .ilike("name", `%${term}%`)
-        .limit(4);
-      if (!isAdmin) botQuery = botQuery.eq("owner_id", user.id);
-      const { data: botsData } = await botQuery;
+      try {
+        const supabase = createClient();
+        const isAdmin = user.role === "ADMIN";
 
-      let fileQuery = supabase
-        .from("knowledge_files")
-        .select("id, file_name")
-        .ilike("file_name", `%${term}%`)
-        .limit(4);
-      if (!isAdmin) fileQuery = fileQuery.eq("owner_id", user.id);
-      const { data: filesData } = await fileQuery;
-
-      let employeesData: any[] = [];
-      if (isAdmin) {
-        const { data } = await supabase
-          .from("profiles")
-          .select("id, full_name")
-          .ilike("full_name", `%${term}%`)
+        let botQuery = supabase
+          .from("bots")
+          .select("id, name")
+          .ilike("name", `%${term}%`)
           .limit(4);
-        employeesData = data || [];
+
+        if (!isAdmin) {
+          botQuery = botQuery.eq("owner_id", user.id);
+        }
+
+        const { data: botsData } = await botQuery;
+
+        let fileQuery = supabase
+          .from("knowledge_files")
+          .select("id, file_name")
+          .ilike("file_name", `%${term}%`)
+          .limit(4);
+
+        if (!isAdmin) {
+          fileQuery = fileQuery.eq("owner_id", user.id);
+        }
+
+        const { data: filesData } = await fileQuery;
+
+        let employeesData: any[] = [];
+
+        if (isAdmin) {
+          const { data } = await supabase
+            .from("profiles")
+            .select("id, full_name")
+            .ilike("full_name", `%${term}%`)
+            .limit(4);
+
+          employeesData = data || [];
+        }
+
+        let convQuery = supabase
+          .from("conversations")
+          .select("id, title, bot_id")
+          .ilike("title", `%${term}%`)
+          .limit(4);
+
+        if (!isAdmin) {
+          convQuery = convQuery.eq("owner_id", user.id);
+        }
+
+        const { data: convsData } = await convQuery;
+
+        setSearchResults({
+          employees: employeesData,
+          bots: botsData || [],
+          files: filesData || [],
+          conversations: convsData || [],
+        });
+      } catch (error) {
+        console.error("Global search error:", error);
+      } finally {
+        setIsSearching(false);
       }
-
-      let conversationsData: any[] = [];
-      let convQuery = supabase
-        .from("conversations")
-        .select("id, title, bot_id")
-        .ilike("title", `%${term}%`)
-        .limit(4);
-      if (!isAdmin) convQuery = convQuery.eq("owner_id", user.id);
-      const { data: convsData } = await convQuery;
-      conversationsData = convsData || [];
-
-      setSearchResults({
-        employees: employeesData,
-        bots: botsData || [],
-        files: filesData || [],
-        conversations: conversationsData,
-      });
-      setIsSearching(false);
     }, 300);
 
     return () => clearTimeout(timer);
@@ -187,7 +213,9 @@ export default function DashboardLayout({
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
+
     setIsLoggingOut(true);
+
     try {
       await logout();
       router.replace("/login");
@@ -219,7 +247,11 @@ export default function DashboardLayout({
   const userInitial = displayName.charAt(0) || "م";
 
   const navigationItems: NavigationItem[] = [
-    { label: "الرئيسية", href: "/dashboard", icon: LayoutDashboard },
+    {
+      label: "الرئيسية",
+      href: "/dashboard",
+      icon: LayoutDashboard,
+    },
     {
       label: "إدارة الموظفين",
       href: "/dashboard?section=employees",
@@ -264,6 +296,7 @@ export default function DashboardLayout({
     if (!item.section) {
       return pathname === "/dashboard" && !currentSection;
     }
+
     return pathname === "/dashboard" && currentSection === item.section;
   }
 
@@ -308,6 +341,7 @@ export default function DashboardLayout({
               <Bot size={24} className="text-white" />
             )}
           </div>
+
           <div>
             <span className="block text-lg font-bold text-white">
               {isAdmin ? "لوحة الإدارة" : "مساحة العمل"}
@@ -358,6 +392,7 @@ export default function DashboardLayout({
                     <Bot size={24} className="text-white" />
                   )}
                 </div>
+
                 <div>
                   <p className="font-bold text-white">
                     {isAdmin ? "لوحة الإدارة" : "مساحة العمل"}
@@ -367,6 +402,7 @@ export default function DashboardLayout({
                   </p>
                 </div>
               </div>
+
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -413,6 +449,7 @@ export default function DashboardLayout({
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40"
                 size={18}
               />
+
               <input
                 type="text"
                 value={globalSearch}
@@ -422,7 +459,7 @@ export default function DashboardLayout({
               />
 
               {globalSearch.trim() && (
-                <div className="absolute left-0 mt-2 w-full overflow-hidden rounded-xl border border-gray-100 bg-white text-gray-800 shadow-xl z-50">
+                <div className="absolute left-0 z-50 mt-2 w-full overflow-hidden rounded-xl border border-gray-100 bg-white text-gray-800 shadow-xl">
                   <div className="max-h-[400px] overflow-y-auto">
                     {isSearching ? (
                       <div className="p-4 text-center text-sm text-gray-500">
@@ -435,6 +472,7 @@ export default function DashboardLayout({
                             <div className="px-4 py-2 text-xs font-bold text-gray-400">
                               الموظفون
                             </div>
+
                             {searchResults.employees.map((emp) => (
                               <button
                                 key={emp.id}
@@ -444,7 +482,7 @@ export default function DashboardLayout({
                                     `/dashboard?section=employees&search=${emp.id}`
                                   );
                                 }}
-                                className="w-full px-4 py-2 text-right text-sm hover:bg-gray-50 flex items-center gap-2"
+                                className="flex w-full items-center gap-2 px-4 py-2 text-right text-sm hover:bg-gray-50"
                               >
                                 <Users size={16} className="text-blue-500" />
                                 {emp.full_name}
@@ -452,11 +490,13 @@ export default function DashboardLayout({
                             ))}
                           </div>
                         )}
+
                         {searchResults.bots.length > 0 && (
                           <div className="border-b border-gray-50 pb-2">
                             <div className="px-4 py-2 text-xs font-bold text-gray-400">
                               البوتات
                             </div>
+
                             {searchResults.bots.map((bot) => (
                               <button
                                 key={bot.id}
@@ -466,7 +506,7 @@ export default function DashboardLayout({
                                     `/dashboard?section=bots&search=${bot.id}`
                                   );
                                 }}
-                                className="w-full px-4 py-2 text-right text-sm hover:bg-gray-50 flex items-center gap-2"
+                                className="flex w-full items-center gap-2 px-4 py-2 text-right text-sm hover:bg-gray-50"
                               >
                                 <Bot size={16} className="text-green-500" />
                                 {bot.name}
@@ -474,11 +514,13 @@ export default function DashboardLayout({
                             ))}
                           </div>
                         )}
+
                         {searchResults.files.length > 0 && (
                           <div className="border-b border-gray-50 pb-2">
                             <div className="px-4 py-2 text-xs font-bold text-gray-400">
                               ملفات المعرفة
                             </div>
+
                             {searchResults.files.map((file) => (
                               <button
                                 key={file.id}
@@ -486,19 +528,24 @@ export default function DashboardLayout({
                                   setGlobalSearch("");
                                   router.push(`/dashboard/file?id=${file.id}`);
                                 }}
-                                className="w-full px-4 py-2 text-right text-sm hover:bg-gray-50 flex items-center gap-2"
+                                className="flex w-full items-center gap-2 px-4 py-2 text-right text-sm hover:bg-gray-50"
                               >
-                                <Database size={16} className="text-purple-500" />
+                                <Database
+                                  size={16}
+                                  className="text-purple-500"
+                                />
                                 {file.file_name}
                               </button>
                             ))}
                           </div>
                         )}
-                        {searchResults.conversations && searchResults.conversations.length > 0 && (
+
+                        {searchResults.conversations.length > 0 && (
                           <div className="pb-2">
                             <div className="px-4 py-2 text-xs font-bold text-gray-400">
                               المحادثات
                             </div>
+
                             {searchResults.conversations.map((conv) => (
                               <button
                                 key={conv.id}
@@ -508,19 +555,22 @@ export default function DashboardLayout({
                                     `/dashboard?section=conversations&conversationId=${conv.id}`
                                   );
                                 }}
-                                className="w-full px-4 py-2 text-right text-sm hover:bg-gray-50 flex items-center gap-2"
+                                className="flex w-full items-center gap-2 px-4 py-2 text-right text-sm hover:bg-gray-50"
                               >
-                                <MessageSquare size={16} className="text-amber-500" />
+                                <MessageSquare
+                                  size={16}
+                                  className="text-amber-500"
+                                />
                                 {conv.title || "محادثة بدون عنوان"}
                               </button>
                             ))}
                           </div>
                         )}
+
                         {searchResults.employees.length === 0 &&
                           searchResults.bots.length === 0 &&
                           searchResults.files.length === 0 &&
-                          (!searchResults.conversations ||
-                            searchResults.conversations.length === 0) && (
+                          searchResults.conversations.length === 0 && (
                             <div className="p-4 text-center text-sm text-gray-500">
                               لا توجد نتائج تطابق بحثك
                             </div>
@@ -546,38 +596,56 @@ export default function DashboardLayout({
                 className="relative rounded-lg p-2 text-white/60 transition hover:bg-white/10 hover:text-white"
               >
                 <Bell size={20} />
-                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-red-500 border border-[#0B1F17]"></span>
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border border-[#0B1F17] bg-red-500" />
               </button>
 
               {showNotifications && (
-                <div className="absolute left-0 mt-2 w-80 overflow-hidden rounded-xl border border-gray-100 bg-white text-gray-800 shadow-xl z-50">
-                  <div className="border-b border-gray-100 bg-gray-50 px-4 py-3 font-bold text-sm">
+                <div className="absolute left-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-gray-100 bg-white text-gray-800 shadow-xl">
+                  <div className="border-b border-gray-100 bg-gray-50 px-4 py-3 text-sm font-bold">
                     الإشعارات
                   </div>
+
                   <div className="max-h-80 overflow-y-auto">
                     <div className="flex items-start gap-3 border-b border-gray-50 p-4 transition hover:bg-gray-50">
-                      <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-green-500" />
+                      <CheckCircle2
+                        size={18}
+                        className="mt-0.5 shrink-0 text-green-500"
+                      />
                       <div>
-                        <p className="text-sm font-bold text-gray-800">مرحباً بك في النظام</p>
+                        <p className="text-sm font-bold text-gray-800">
+                          مرحباً بك في النظام
+                        </p>
                         <p className="mt-1 text-xs text-gray-500">
                           تم تسجيل دخولك بنجاح كـ {isAdmin ? "مدير" : "موظف"}.
                         </p>
                       </div>
                     </div>
+
                     <div className="flex items-start gap-3 border-b border-gray-50 p-4 transition hover:bg-gray-50">
-                      <Bot size={18} className="mt-0.5 shrink-0 text-blue-500" />
+                      <Bot
+                        size={18}
+                        className="mt-0.5 shrink-0 text-blue-500"
+                      />
                       <div>
-                        <p className="text-sm font-bold text-gray-800">تحديثات النظام</p>
+                        <p className="text-sm font-bold text-gray-800">
+                          تحديثات النظام
+                        </p>
                         <p className="mt-1 text-xs text-gray-500">
                           تم تحسين سرعة ردود الذكاء الاصطناعي.
                         </p>
                       </div>
                     </div>
+
                     {isAdmin && (
                       <div className="flex items-start gap-3 p-4 transition hover:bg-gray-50">
-                        <Users size={18} className="mt-0.5 shrink-0 text-amber-500" />
+                        <Users
+                          size={18}
+                          className="mt-0.5 shrink-0 text-amber-500"
+                        />
                         <div>
-                          <p className="text-sm font-bold text-gray-800">طلبات انضمام</p>
+                          <p className="text-sm font-bold text-gray-800">
+                            طلبات انضمام
+                          </p>
                           <p className="mt-1 text-xs text-gray-500">
                             لديك طلبات انضمام جديدة بانتظار المراجعة.
                           </p>
@@ -593,6 +661,7 @@ export default function DashboardLayout({
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#C9A227] font-bold text-white">
                 {userInitial}
               </div>
+
               <div className="hidden min-w-0 md:block">
                 <p className="max-w-40 truncate text-sm font-bold text-white">
                   {displayName}
@@ -608,5 +677,31 @@ export default function DashboardLayout({
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
       </main>
     </div>
+  );
+}
+
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div
+          dir="rtl"
+          className="flex min-h-screen items-center justify-center bg-[#F8FBF8]"
+        >
+          <div className="text-center">
+            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#087443]/20 border-t-[#087443]" />
+            <p className="mt-4 text-sm font-bold text-[#315B43]">
+              جاري تحميل لوحة التحكم...
+            </p>
+          </div>
+        </div>
+      }
+    >
+      <DashboardLayoutContent>{children}</DashboardLayoutContent>
+    </Suspense>
   );
 }
