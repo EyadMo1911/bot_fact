@@ -1,3 +1,4 @@
+
 import { GoogleGenAI } from "@google/genai";
 
 const EMBEDDING_MODEL = "gemini-embedding-2";
@@ -6,9 +7,11 @@ const EMBEDDING_BATCH_SIZE = 16;
 
 function getClient() {
   const apiKey = process.env.GEMINI_API_KEY;
+
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured");
   }
+
   return new GoogleGenAI({ apiKey });
 }
 
@@ -21,8 +24,10 @@ function buildEmbeddingText(
 ): string {
   if (kind === "document") {
     const safeTitle = title?.trim() || "Knowledge Document";
+
     return `task: question answering | title: ${safeTitle} | text: ${text}`;
   }
+
   return `task: question answering | query: ${text}`;
 }
 
@@ -57,9 +62,11 @@ export async function embedTexts(
 
     for (const item of batchEmbeddings) {
       const values = item.values;
+
       if (!values || values.length !== EMBEDDING_DIMENSIONS) {
         throw new Error("Invalid embedding dimensions returned by Gemini");
       }
+
       embeddings.push(values);
     }
   }
@@ -73,9 +80,11 @@ export async function embedText(
   title?: string
 ): Promise<number[]> {
   const [embedding] = await embedTexts([text], kind, title);
+
   if (!embedding) {
     throw new Error("Failed to generate embedding");
   }
+
   return embedding;
 }
 

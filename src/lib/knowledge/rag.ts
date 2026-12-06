@@ -1,9 +1,12 @@
+
 import { GoogleGenAI } from "@google/genai";
+import OpenAI from "openai";
 import { embedText } from "./embeddings";
 
 const CHAT_MODEL = "gemini-3.6-flash";
+const OPENAI_MODEL = "gpt-4o";
 const MATCH_COUNT = 4;
-const SIMILARITY_THRESHOLD = 0.5;
+const SIMILARITY_THRESHOLD = 0.1;
 const MAX_CONTEXT_CHUNKS = 4;
 
 export type RagSource = {
@@ -28,12 +31,76 @@ type ChunkRow = {
   similarity: number;
 };
 
-function getClient() {
+type Provider = "openai" | "gemini";
+
+function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not configured");
-  }
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured");
   return new GoogleGenAI({ apiKey });
+}
+
+function getOpenAIClient() {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("OPENAI_API_KEY is not configured");
+  return new OpenAI({ apiKey });
+}
+
+async function generateAnswer(
+  provider: Provider,
+  systemPrompt: string,
+  contextBlocks: string,
+  question: string
+): Promise<string> {
+  const groundingInstruction = [
+    "أنت مساعد ذكي يعتمد حصريًا على المعلومات الواردة في السياق أدناه.",
+    "قواعد صارمة:",
+    "1) استخدم فقط المعلومات الموجودة في السياق للإجابة.",
+    "2) إذا لم تجد إجابة واضحة، قل ذلك بصراحة واعتذر بلطف.",
+    "3) لا تختلق معلومات.",
+    "4) لا تذكر أرقام مصادر أو مراجع.",
+    "5) أجب بنفس لغة سؤال المستخدم.",
+    "6) كن مختصرًا وواضحًا ومباشرًا.",
+  ].join("\n");
+
+  const userContent = [
+    `تعليمات البوت:\n${systemPrompt || "أنت مساعد مفيد."}`,
+    groundingInstruction,
+    `السياق:\n${contextBlocks}`,
+    `سؤال المستخدم:\n${question}`,
+  ].join("\n\n");
+
+  let answer: string | undefined;
+
+  if (provider === "openai") {
+    const response = await getOpenAIClient().chat.completions.create({
+      model: OPENAI_MODEL,
+      messages: [{ role: "user", content: userContent }],
+      temperature: 0.4,
+      max_tokens: 800,
+    });
+
+    answer = response.choices[0]?.message?.content?.trim();
+  } else {
+    const response = await getGeminiClient().models.generateContent({
+      model: CHAT_MODEL,
+      contents: [{ role: "user", parts: [{ text: userContent }] }],
+      config: {
+        temperature: 0.4,
+        maxOutputTokens: 800,
+      },
+    });
+
+    answer = response.text?.trim();
+  }
+
+  if (!answer) throw new Error("Model returned an empty response");
+
+  return answer
+    .replace(/\[\d+\]/g, "")
+    .replace(/\(\s*\d+\s*\)/g, "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s+([.,!?،؛:])/g, "$1")
+    .trim();
 }
 
 export async function answerWithRag(params: {
@@ -42,6 +109,7 @@ export async function answerWithRag(params: {
   systemPrompt: string;
   question: string;
   isPublic?: boolean;
+  provider?: Provider;
 }): Promise<RagResult> {
   const {
     supabase,
@@ -49,6 +117,7 @@ export async function answerWithRag(params: {
     systemPrompt,
     question,
     isPublic = false,
+    provider = "gemini",
   } = params;
 
   const questionEmbedding = await embedText(question, "query");
@@ -67,16 +136,33 @@ export async function answerWithRag(params: {
   );
 
   if (matchError) {
+    console.error("RAG search error:", matchError);
     throw new Error(`Knowledge search failed: ${matchError.message}`);
   }
 
-  const rows = ((matches ?? []) as ChunkRow[]).filter(
-    (row) =>
-      typeof row.similarity === "number" &&
-      row.similarity >= SIMILARITY_THRESHOLD
-  );
+  const allRows = (matches ?? []) as ChunkRow[];
 
-  const topRows = rows.slice(0, MAX_CONTEXT_CHUNKS);
+  console.log("RAG DEBUG:", {
+    functionName,
+    botId,
+    question,
+    embeddingDimensions: questionEmbedding.length,
+    matchesCount: allRows.length,
+    similarities: allRows.map((row) => row.similarity),
+    firstMatch: allRows[0],
+  });
+
+  const topRows = allRows
+    .filter(
+      (row) =>
+        typeof row.similarity === "number" &&
+        Number.isFinite(row.similarity) &&
+        row.similarity >= SIMILARITY_THRESHOLD &&
+        typeof row.content === "string" &&
+        row.content.trim().length > 0
+    )
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, MAX_CONTEXT_CHUNKS);
 
   if (topRows.length === 0) {
     return {
@@ -90,53 +176,16 @@ export async function answerWithRag(params: {
   const contextBlocks = topRows
     .map((row) => {
       const fileName = row.metadata?.file_name || "مستند";
-      const trimmed = row.content.slice(0, 1200);
-      return `(${fileName})\n${trimmed}`;
+      return `(${fileName})\n${row.content.slice(0, 1200)}`;
     })
     .join("\n\n---\n\n");
 
-  const groundingInstruction = [
-    "أنت مساعد ذكي يعتمد حصريًا على المعلومات الواردة في السياق أدناه.",
-    "قواعد صارمة:",
-    "1) استخدم فقط المعلومات الموجودة في السياق للإجابة.",
-    "2) إذا لم يكن السؤال متعلقًا بمحتوى السياق أو لم تجد إجابة واضحة، قل ذلك بصراحة واعتذر بلطف.",
-    "3) لا تختلق معلومات أو مصادر غير موجودة.",
-    "4) لا تذكر أي أرقام مصادر أو مراجع أو أقواس مربعة مثل [1] أو [2] في إجابتك نهائيًا.",
-    "5) اكتب الإجابة كنص عادي متصل بدون أي إشارات أو هوامش أو مصادر.",
-    "6) أجب بنفس لغة سؤال المستخدم.",
-    "7) كن مختصرًا وواضحًا ومباشرًا في ردودك.",
-  ].join("\n");
-
-  const userContent = [
-    `تعليمات البوت:\n${systemPrompt || "أنت مساعد مفيد."}`,
-    groundingInstruction,
-    `السياق:\n${contextBlocks}`,
-    `سؤال المستخدم:\n${question}`,
-  ].join("\n\n");
-
-  const ai = getClient();
-
-  const response = await ai.models.generateContent({
-    model: CHAT_MODEL,
-    contents: [{ role: "user", parts: [{ text: userContent }] }],
-    config: {
-      temperature: 0.4,
-      maxOutputTokens: 800,
-    },
-  });
-
-  let answer = response.text?.trim();
-
-  if (!answer) {
-    throw new Error("Gemini returned an empty response");
-  }
-
-  answer = answer
-    .replace(/\[\d+\]/g, "")
-    .replace(/\(\s*\d+\s*\)/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s+([.,!?،؛:])/g, "$1")
-    .trim();
+  const answer = await generateAnswer(
+    provider,
+    systemPrompt,
+    contextBlocks,
+    question
+  );
 
   const sources: RagSource[] = topRows.map((row) => ({
     chunk_id: row.chunk_id,
@@ -149,4 +198,4 @@ export async function answerWithRag(params: {
   return { answer, sources, usedContext: true };
 }
 
-export { CHAT_MODEL, MATCH_COUNT, SIMILARITY_THRESHOLD };
+export { CHAT_MODEL, OPENAI_MODEL, MATCH_COUNT, SIMILARITY_THRESHOLD };

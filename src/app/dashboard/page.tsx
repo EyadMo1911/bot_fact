@@ -40,6 +40,9 @@ import {
   RotateCcw,
   Copy,
   Send,
+  Power,
+  PowerOff,
+  Ban,
 } from "lucide-react";
 
 type Section =
@@ -63,6 +66,8 @@ type BotForm = {
   description: string;
   system_prompt: string;
   status: BotStatus;
+  ai_provider: string;
+  ai_model: string;
 };
 
 type Employee = {
@@ -74,6 +79,7 @@ type Employee = {
   status: EmployeeStatus;
   created_at: string;
   approved_at: string | null;
+  is_active?: boolean;
   bot_count?: number;
 };
 
@@ -84,6 +90,8 @@ type BotRecord = {
   description: string | null;
   system_prompt: string;
   status: BotStatus;
+  ai_provider?: string;
+  ai_model?: string;
   created_at: string;
   updated_at: string;
 };
@@ -149,6 +157,8 @@ const emptyBot: BotForm = {
   description: "",
   system_prompt: "",
   status: "draft",
+  ai_provider: "gemini",
+  ai_model: "gemini-3.6-flash",
 };
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -412,7 +422,6 @@ function DashboardContent() {
     setErrorMessage("");
   }, [activeSection, sectionParam]);
 
-  // فتح السجل تلقائياً لو جاي من البحث
   useEffect(() => {
     if (!user) return;
     if (!searchId && !conversationId) return;
@@ -438,7 +447,7 @@ function DashboardContent() {
           const { data, error } = await supabase
             .from("profiles")
             .select(
-              "id, full_name, email, phone, role, status, created_at, approved_at"
+              "id, full_name, email, phone, role, status, created_at, approved_at, is_active"
             )
             .eq("id", searchId)
             .single();
@@ -453,7 +462,7 @@ function DashboardContent() {
           const { data, error } = await supabase
             .from("bots")
             .select(
-              "id, owner_id, name, description, system_prompt, status, created_at, updated_at"
+              "id, owner_id, name, description, system_prompt, status, ai_provider, ai_model, created_at, updated_at"
             )
             .eq("id", searchId)
             .single();
@@ -506,7 +515,7 @@ function DashboardContent() {
     const query = supabase
       .from("bots")
       .select(
-        "id, owner_id, name, description, system_prompt, status, created_at, updated_at"
+        "id, owner_id, name, description, system_prompt, status, ai_provider, ai_model, created_at, updated_at"
       )
       .order("created_at", { ascending: false });
     const { data, error } = isAdmin
@@ -528,7 +537,7 @@ function DashboardContent() {
     const { data, error } = await supabase
       .from("profiles")
       .select(
-        "id, full_name, email, phone, role, status, created_at, approved_at"
+        "id, full_name, email, phone, role, status, created_at, approved_at, is_active"
       )
       .eq("role", "EMPLOYEE")
       .order("created_at", { ascending: false });
@@ -577,7 +586,7 @@ function DashboardContent() {
     const { data, error } = await supabase
       .from("bots")
       .select(
-        "id, owner_id, name, description, system_prompt, status, created_at, updated_at"
+        "id, owner_id, name, description, system_prompt, status, ai_provider, ai_model, created_at, updated_at"
       )
       .eq("owner_id", employee.id)
       .order("created_at", { ascending: false });
@@ -614,6 +623,64 @@ function DashboardContent() {
     );
     await loadEmployees();
     setProcessingId(null);
+  }
+
+  async function toggleEmployeeActive(employee: Employee) {
+    const newState = !employee.is_active;
+    const confirmed = window.confirm(
+      newState
+        ? `هل تريد تفعيل حساب "${employee.full_name}"؟`
+        : `هل تريد تعطيل حساب "${employee.full_name}"؟ الموظف لن يتمكن من استخدام المنصة.`
+    );
+    if (!confirmed) return;
+
+    setProcessingId(employee.id);
+    clearNotices();
+
+    try {
+      const { error } = await supabase.rpc("toggle_employee_active", {
+        p_employee_id: employee.id,
+        p_is_active: newState,
+      });
+
+      if (error) throw error;
+
+      notify(newState ? "تم تفعيل حساب الموظف." : "تم تعطيل حساب الموظف.");
+      await loadEmployees();
+    } catch (error) {
+      console.error("Toggle employee:", error);
+      showError(
+        error instanceof Error ? error.message : "تعذر تغيير حالة الموظف."
+      );
+    } finally {
+      setProcessingId(null);
+    }
+  }
+  async function deleteEmployee(employee: Employee) {
+    const confirmed = window.confirm(
+      `هل أنت متأكد من حذف "${employee.full_name}"؟ سيتم حذف كل بوتاته وملفاته ومحادثاته. هذا الإجراء لا يمكن التراجع عنه.`
+    );
+    if (!confirmed) return;
+
+    setProcessingId(employee.id);
+    clearNotices();
+
+    try {
+      const { error } = await supabase
+        .from("profiles")
+        .delete()
+        .eq("id", employee.id);
+
+      if (error) throw error;
+
+      notify("تم حذف الموظف.");
+      await loadEmployees();
+    } catch (error) {
+      console.error("Delete employee:", error);
+      showError("تعذر حذف الموظف.");
+    } finally {
+      setProcessingId(null);
+    }
   }
 
   const loadFiles = useCallback(async () => {
@@ -762,6 +829,8 @@ function DashboardContent() {
       description: bot.description ?? "",
       system_prompt: bot.system_prompt ?? "",
       status: bot.status,
+      ai_provider: (bot.ai_provider as string) || "gemini",
+      ai_model: (bot.ai_model as string) || "gemini-3.6-flash",
     });
     setBotFormFile(null);
     setShowBotForm(true);
@@ -811,6 +880,8 @@ function DashboardContent() {
             description: botForm.description.trim() || null,
             system_prompt: botForm.system_prompt.trim(),
             status: botForm.status,
+            ai_provider: botForm.ai_provider,
+            ai_model: botForm.ai_model,
             updated_at: new Date().toISOString(),
           })
           .eq("id", editingBot.id);
@@ -832,9 +903,11 @@ function DashboardContent() {
             description: botForm.description.trim() || null,
             system_prompt: botForm.system_prompt.trim(),
             status: botForm.status,
+            ai_provider: botForm.ai_provider,
+            ai_model: botForm.ai_model,
           })
           .select(
-            "id, owner_id, name, description, system_prompt, status, created_at, updated_at"
+            "id, owner_id, name, description, system_prompt, status, ai_provider, ai_model, created_at, updated_at"
           )
           .single();
         if (botError || !newBot) {
@@ -1015,6 +1088,39 @@ function DashboardContent() {
       return;
     }
     notify("تم حذف البوت.");
+    await loadBots();
+    setProcessingId(null);
+  }
+
+  async function toggleBotStatus(bot: BotRecord) {
+    const newStatus = bot.status === "active" ? "archived" : "active";
+    const confirmed = window.confirm(
+      newStatus === "active"
+        ? `هل تريد تفعيل البوت "${bot.name}"؟`
+        : `هل تريد تعطيل البوت "${bot.name}"؟ لن يعمل في الشات الخارجي.`
+    );
+    if (!confirmed) return;
+
+    setProcessingId(bot.id);
+    clearNotices();
+
+    const { error } = await supabase
+      .from("bots")
+      .update({ status: newStatus })
+      .eq("id", bot.id);
+
+    if (error) {
+      console.error("Toggle bot status:", error);
+      showError("تعذر تغيير حالة البوت.");
+      setProcessingId(null);
+      return;
+    }
+
+    notify(
+      newStatus === "active"
+        ? "تم تفعيل البوت."
+        : "تم تعطيل البوت."
+    );
     await loadBots();
     setProcessingId(null);
   }
@@ -1295,7 +1401,7 @@ function DashboardContent() {
       const { data, error } = await supabase
         .from("bots")
         .select(
-          "id, owner_id, name, description, system_prompt, status, created_at, updated_at"
+          "id, owner_id, name, description, system_prompt, status, ai_provider, ai_model, created_at, updated_at"
         )
         .eq("id", botIdParam)
         .single();
@@ -1892,6 +1998,11 @@ function DashboardContent() {
                               >
                                 {statusLabels[employee.status]}
                               </span>
+                              {employee.is_active === false && (
+                                <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
+                                  معطّل
+                                </span>
+                              )}
                             </div>
 
                             <p className="mt-2 break-all text-sm text-gray-500">
@@ -1948,6 +2059,37 @@ function DashboardContent() {
                                 </button>
                               </>
                             )}
+
+                            <button
+                              onClick={() => toggleEmployeeActive(employee)}
+                              disabled={processingId === employee.id}
+                              className={`rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-50 ${
+                                employee.is_active === false
+                                  ? "bg-green-50 text-green-700"
+                                  : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {employee.is_active === false ? (
+                                <>
+                                  <Power size={16} className="inline" />
+                                  تفعيل
+                                </>
+                              ) : (
+                                <>
+                                  <PowerOff size={16} className="inline" />
+                                  تعطيل
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              onClick={() => deleteEmployee(employee)}
+                              disabled={processingId === employee.id}
+                              className="rounded-xl bg-red-100 px-4 py-3 text-sm font-bold text-red-700 disabled:opacity-50"
+                            >
+                              <Trash2 size={16} className="inline" />
+                              حذف
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -2030,6 +2172,46 @@ function DashboardContent() {
                       <option value="draft">مسودة</option>
                       <option value="active">نشط</option>
                       <option value="archived">مؤرشف</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-bold text-gray-700">
+                      مزود الذكاء الاصطناعي
+                    </label>
+                    <select
+                      value={botForm.ai_provider}
+                      onChange={(e) => {
+                        const provider = e.target.value;
+                        setBotForm({
+                          ...botForm,
+                          ai_provider: provider,
+                          ai_model: provider === "openai" ? "gpt-4o" : "gemini-3.6-flash",
+                        });
+                      }}
+                      className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#006C35]"
+                    >
+                      <option value="gemini">Google (Gemini)</option>
+                      <option value="openai">OpenAI (GPT)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-2 block text-sm font-bold text-gray-700">
+                      النموذج (Model)
+                    </label>
+                    <select
+                      value={botForm.ai_model}
+                      onChange={(e) =>
+                        setBotForm({ ...botForm, ai_model: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#006C35]"
+                    >
+                      {botForm.ai_provider === "openai" ? (
+                        <option value="gpt-4o">GPT-4o</option>
+                      ) : (
+                        <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
+                      )}
                     </select>
                   </div>
 
@@ -2195,7 +2377,7 @@ function DashboardContent() {
                           bot.status
                         )}`}
                       >
-                        {bot.status}
+                        {bot.status === "active" ? "نشط" : bot.status === "archived" ? "معطّل" : "مسودة"}
                       </span>
                     </div>
 
@@ -2206,6 +2388,15 @@ function DashboardContent() {
                     <p className="mt-2 min-h-12 text-sm leading-6 text-gray-500">
                       {bot.description || "لا يوجد وصف لهذا البوت."}
                     </p>
+
+                    <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                      <span className="rounded-lg bg-blue-50 px-2 py-1 font-bold text-blue-700">
+                        {bot.ai_provider === "openai" ? "OpenAI" : "Gemini"}
+                      </span>
+                      <span className="rounded-lg bg-gray-100 px-2 py-1 font-bold text-gray-700">
+                        {bot.ai_model || "gemini-3.6-flash"}
+                      </span>
+                    </div>
 
                     {isAdmin && (
                       <p className="mt-3 break-all text-xs text-gray-400">
@@ -2224,6 +2415,28 @@ function DashboardContent() {
                       >
                         <Edit3 size={14} />
                         تعديل
+                      </button>
+
+                      <button
+                        onClick={() => toggleBotStatus(bot)}
+                        disabled={processingId === bot.id}
+                        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40 ${
+                          bot.status === "active"
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-green-50 text-green-700"
+                        }`}
+                      >
+                        {bot.status === "active" ? (
+                          <>
+                            <PowerOff size={14} />
+                            تعطيل
+                          </>
+                        ) : (
+                          <>
+                            <Power size={14} />
+                            تفعيل
+                          </>
+                        )}
                       </button>
 
                       <button
